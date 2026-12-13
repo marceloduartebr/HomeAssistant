@@ -1,0 +1,18 @@
+# Cartão Lovelace: Editar painel > Adicionar cartão > Manual, e cole isto.
+# Requer o pacote packages/mailflare.yaml.
+type: vertical-stack
+cards:
+  - type: tile
+    entity: sensor.mailflare_status
+    name: Mailflare
+  - type: entities
+    state_color: true
+    entities:
+      - entity: binary_sensor.mailflare_online
+        name: Service online
+      - entity: binary_sensor.mailflare_update_available
+        name: Update available
+      - entity: sensor.mailflare_installed_version
+        name: Installed
+      - entity: sensor.mailflare_latest_version
+        name: Latest release
