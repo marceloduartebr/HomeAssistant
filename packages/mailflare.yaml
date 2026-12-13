@@ -1,0 +1,82 @@
+# Mailflare: saúde e status de atualização no Home Assistant
+# Copie este arquivo para /config/packages/mailflare.yaml
+# (requer `homeassistant: packages: !include_dir_named packages` no configuration.yaml)
+# Depois: Ferramentas do desenvolvedor > YAML > verificar configuração, e reinicie.
+
+rest:
+  # 1) O app está no ar e o banco de dados responde?
+  #    /api/setup/status é público; só responde {"hasAdminAccount": true, ...}
+  #    quando o worker está rodando e consegue ler o D1.
+  - resource: https://mail.mdapps.com.br/api/setup/status
+    scan_interval: 300
+    timeout: 15
+    sensor:
+      - name: "Mailflare service"
+        unique_id: mailflare_service
+        icon: mdi:email-check
+        value_template: >-
+          {{ 'online' if value_json is defined and value_json.hasAdminAccount is defined else 'error' }}
+
+  # 2) Versão no repositório de deploy (de onde o worker é gerado)
+  - resource: https://raw.githubusercontent.com/marceloduartebr/mailflare/main/package.json
+    scan_interval: 3600
+    timeout: 20
+    sensor:
+      - name: "Mailflare installed version"
+        unique_id: mailflare_installed_version
+        icon: mdi:tag
+        value_template: "{{ value_json.version | default('unknown') }}"
+
+  # 3) Última release do projeto original (GitHub permite 60 chamadas anônimas/hora; aqui são 4/dia)
+  - resource: https://api.github.com/repos/hieunc229/mailflare/releases/latest
+    scan_interval: 21600
+    timeout: 20
+    headers:
+      Accept: application/vnd.github+json
+      User-Agent: home-assistant
+    sensor:
+      - name: "Mailflare latest version"
+        unique_id: mailflare_latest_version
+        icon: mdi:tag-arrow-up
+        value_template: "{{ (value_json.tag_name | default('unknown')) | replace('v', '', 1) }}"
+        json_attributes:
+          - html_url
+          - published_at
+          - name
+
+template:
+  - binary_sensor:
+      - name: "Mailflare online"
+        unique_id: mailflare_online
+        device_class: connectivity
+        state: "{{ is_state('sensor.mailflare_service', 'online') }}"
+        delay_off: "00:10:00"   # ignora uma falha isolada
+
+      - name: "Mailflare update available"
+        unique_id: mailflare_update_available
+        device_class: update
+        state: >-
+          {% set i = states('sensor.mailflare_installed_version') %}
+          {% set l = states('sensor.mailflare_latest_version') %}
+          {% if i in ['unknown','unavailable'] or l in ['unknown','unavailable'] %}false
+          {% else %}
+            {% set a = (i.split('-')[0].split('.') | map('int') | list) + [0,0,0] %}
+            {% set b = (l.split('-')[0].split('.') | map('int') | list) + [0,0,0] %}
+            {{ (b[0], b[1], b[2]) > (a[0], a[1], a[2]) }}
+          {% endif %}
+        attributes:
+          installed: "{{ states('sensor.mailflare_installed_version') }}"
+          latest: "{{ states('sensor.mailflare_latest_version') }}"
+          release_url: "{{ state_attr('sensor.mailflare_latest_version', 'html_url') }}"
+
+  - sensor:
+      - name: "Mailflare status"
+        unique_id: mailflare_status
+        icon: >-
+          {{ 'mdi:email-off' if is_state('binary_sensor.mailflare_online', 'off')
+             else 'mdi:email-sync' if is_state('binary_sensor.mailflare_update_available', 'on')
+             else 'mdi:email-check' }}
+        state: >-
+          {% if is_state('binary_sensor.mailflare_online', 'off') %}Down
+          {% elif is_state('binary_sensor.mailflare_update_available', 'on') %}Update available
+          {% else %}Healthy{% endif %}
