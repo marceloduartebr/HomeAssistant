@@ -15,4 +15,6 @@ cards:
       - entity: sensor.mailflare_installed_version
         name: Installed
       - entity: sensor.mailflare_latest_version
-        name: Latest release
+        name: Ready to install
+      - entity: sensor.mailflare_update_pr
+        name: Update PR

@@ -27,22 +27,45 @@ rest:
         icon: mdi:tag
         value_template: "{{ value_json.version | default('unknown') }}"
 
-  # 3) Última release do projeto original (GitHub permite 60 chamadas anônimas/hora; aqui são 4/dia)
-  - resource: https://api.github.com/repos/hieunc229/mailflare/releases/latest
-    scan_interval: 21600
+  # 3) Atualização pronta para instalar (mesmo critério do artifact "Mailflare health").
+  #    Uma release nova do upstream só conta quando o workflow deploy-update.yml do fork
+  #    conseguiu juntá-la, testá-la e compilá-la e abriu o PR do branch mailflare-update.
+  #    Se o próprio upstream não compila, o workflow espera sem abrir PR, e aqui não aparece nada.
+  #    (GitHub permite 60 chamadas anônimas/hora; aqui são 2/hora)
+  - resource: https://api.github.com/repos/marceloduartebr/mailflare/pulls?state=open&head=marceloduartebr:mailflare-update&per_page=1
+    scan_interval: 1800
     timeout: 20
     headers:
       Accept: application/vnd.github+json
       User-Agent: home-assistant
     sensor:
+      - name: "Mailflare update PR"
+        unique_id: mailflare_update_pr
+        icon: mdi:source-pull
+        value_template: >-
+          {{ value_json[0].number if value_json is defined and value_json is list and value_json | count > 0 else 'none' }}
+        json_attributes_path: "$[0]"
+        json_attributes:
+          - title
+          - html_url
+          - created_at
+          - draft
+
+  # 4) Versão que esse PR instala (package.json do branch mailflare-update).
+  #    Sem PR aberto, repete a versão instalada: não há nada novo para instalar.
+  - resource: https://raw.githubusercontent.com/marceloduartebr/mailflare/mailflare-update/package.json
+    scan_interval: 1800
+    timeout: 20
+    sensor:
       - name: "Mailflare latest version"
         unique_id: mailflare_latest_version
         icon: mdi:tag-arrow-up
-        value_template: "{{ (value_json.tag_name | default('unknown')) | replace('v', '', 1) }}"
-        json_attributes:
-          - html_url
-          - published_at
-          - name
+        value_template: >-
+          {% if states('sensor.mailflare_update_pr') not in ['none', 'unknown', 'unavailable'] %}
+            {{ value_json.version | default('unknown') }}
+          {% else %}
+            {{ states('sensor.mailflare_installed_version') }}
+          {% endif %}
 
 template:
   - binary_sensor:
@@ -55,19 +78,14 @@ template:
       - name: "Mailflare update available"
         unique_id: mailflare_update_available
         device_class: update
+        # Ligado só quando há PR de atualização aberto (o upstream compilou e passou nos testes).
         state: >-
-          {% set i = states('sensor.mailflare_installed_version') %}
-          {% set l = states('sensor.mailflare_latest_version') %}
-          {% if i in ['unknown','unavailable'] or l in ['unknown','unavailable'] %}false
-          {% else %}
-            {% set a = (i.split('-')[0].split('.') | map('int') | list) + [0,0,0] %}
-            {% set b = (l.split('-')[0].split('.') | map('int') | list) + [0,0,0] %}
-            {{ (b[0], b[1], b[2]) > (a[0], a[1], a[2]) }}
-          {% endif %}
+          {{ states('sensor.mailflare_update_pr') not in ['none', 'unknown', 'unavailable'] }}
         attributes:
           installed: "{{ states('sensor.mailflare_installed_version') }}"
           latest: "{{ states('sensor.mailflare_latest_version') }}"
-          release_url: "{{ state_attr('sensor.mailflare_latest_version', 'html_url') }}"
+          pr_url: "{{ state_attr('sensor.mailflare_update_pr', 'html_url') }}"
+          pr_title: "{{ state_attr('sensor.mailflare_update_pr', 'title') }}"
 
   - sensor:
       - name: "Mailflare status"
